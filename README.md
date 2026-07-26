@@ -41,12 +41,12 @@ func main() {
 	_, _ = client.SetSandboxSecrets(ctx, sandbox.ID, map[string]string{
 		"OPENAI_API_KEY": os.Getenv("OPENAI_API_KEY"),
 	}, false)
-	defer func() {
-		// Destroy through the REST API or CLI until lifecycle helpers are added.
-	}()
+	defer client.DestroySandbox(ctx, sandbox.ID)
 
 	result, _ := client.Exec(ctx, sandbox.ID, "python3 --version", 30)
 	fmt.Println(result.Stdout)
+	logs, _ := client.SandboxLogs(ctx, sandbox.ID, 100)
+	fmt.Println(logs)
 }
 ```
 

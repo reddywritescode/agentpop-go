@@ -19,6 +19,11 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+type Health struct {
+	Healthy bool   `json:"healthy"`
+	Version string `json:"version"`
+}
+
 func New(baseURL, apiKey string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(baseURL, "/"),
@@ -27,6 +32,12 @@ func New(baseURL, apiKey string) *Client {
 			Timeout: 2 * time.Minute,
 		},
 	}
+}
+
+func (c *Client) Health(ctx context.Context) (Health, error) {
+	var result Health
+	err := c.do(ctx, http.MethodGet, "/healthz", nil, &result)
+	return result, err
 }
 
 type MarketplaceRecipe struct {
@@ -121,6 +132,16 @@ type ExecResult struct {
 	DurationMS int64  `json:"durationMs"`
 }
 
+type SandboxLogEntry struct {
+	ID        string         `json:"id"`
+	SandboxID string         `json:"sandboxId"`
+	Stream    string         `json:"stream"`
+	Message   string         `json:"message"`
+	Source    string         `json:"source"`
+	CreatedAt string         `json:"createdAt"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
+}
+
 type SandboxSecrets struct {
 	Items []struct {
 		Name       string `json:"name"`
@@ -150,6 +171,29 @@ type ConnectorTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	InputSchema map[string]any `json:"inputSchema,omitempty"`
+}
+
+type Subscription struct {
+	Plan struct {
+		ID       string   `json:"id"`
+		Name     string   `json:"name"`
+		Price    float64  `json:"price"`
+		Currency string   `json:"currency"`
+		Interval string   `json:"interval"`
+		Includes []string `json:"includes"`
+	} `json:"plan"`
+	Status       string         `json:"status"`
+	BillingModel string         `json:"billingModel"`
+	UsageCredits bool           `json:"usageCredits"`
+	Provider     string         `json:"provider"`
+	Configured   bool           `json:"configured"`
+	Subscription map[string]any `json:"subscription,omitempty"`
+}
+
+type PlatformCapabilities struct {
+	Deployment map[string]any `json:"deployment"`
+	Billing    map[string]any `json:"billing"`
+	Runtime    map[string]any `json:"runtime"`
 }
 
 func (c *Client) ListMarketplace(ctx context.Context, kind, query string) ([]MarketplaceRecipe, error) {
@@ -254,10 +298,68 @@ func (c *Client) DeployImage(ctx context.Context, id string, input CreateSandbox
 	return sandbox, err
 }
 
+func (c *Client) Subscription(ctx context.Context) (Subscription, error) {
+	var subscription Subscription
+	err := c.do(ctx, http.MethodGet, "/v1/subscription", nil, &subscription)
+	return subscription, err
+}
+
+func (c *Client) Capabilities(ctx context.Context) (PlatformCapabilities, error) {
+	var capabilities PlatformCapabilities
+	err := c.do(ctx, http.MethodGet, "/v1/capabilities", nil, &capabilities)
+	return capabilities, err
+}
+
+func (c *Client) CreateSubscriptionCheckout(ctx context.Context) (string, error) {
+	var response struct {
+		URL string `json:"url"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/subscription/checkout", map[string]any{}, &response)
+	return response.URL, err
+}
+
+func (c *Client) CreateSubscriptionPortal(ctx context.Context) (string, error) {
+	var response struct {
+		URL string `json:"url"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/subscription/portal", map[string]any{}, &response)
+	return response.URL, err
+}
+
 func (c *Client) CreateSandbox(ctx context.Context, input CreateSandboxRequest) (Sandbox, error) {
 	var sandbox Sandbox
 	err := c.do(ctx, http.MethodPost, "/v1/sandboxes", input, &sandbox)
 	return sandbox, err
+}
+
+func (c *Client) GetSandbox(ctx context.Context, sandboxID string) (Sandbox, error) {
+	var sandbox Sandbox
+	err := c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(sandboxID), nil, &sandbox)
+	return sandbox, err
+}
+
+func (c *Client) ListSandboxes(ctx context.Context) ([]Sandbox, error) {
+	var response struct {
+		Items []Sandbox `json:"items"`
+	}
+	err := c.do(ctx, http.MethodGet, "/v1/sandboxes", nil, &response)
+	return response.Items, err
+}
+
+func (c *Client) SandboxLogs(ctx context.Context, sandboxID string, limit int) ([]SandboxLogEntry, error) {
+	path := "/v1/sandboxes/" + url.PathEscape(sandboxID) + "/logs"
+	if limit > 0 {
+		path += "?limit=" + url.QueryEscape(fmt.Sprintf("%d", limit))
+	}
+	var response struct {
+		Items []SandboxLogEntry `json:"items"`
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &response)
+	return response.Items, err
+}
+
+func (c *Client) DestroySandbox(ctx context.Context, sandboxID string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(sandboxID), nil, nil)
 }
 
 func (c *Client) Exec(ctx context.Context, sandboxID, command string, timeoutSeconds int) (ExecResult, error) {
